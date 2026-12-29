@@ -32,7 +32,11 @@ jobs:
       - name: Build Bridge and Magisk module
         run: |
           (cd apple-watch-bridge && ./gradlew :app:assembleRelease)
-          bash apple-watch-bridge/tool/build_magisk_module.sh
+          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          APK=apple-watch-bridge/app/build/outputs/apk/release/app-release.apk
+          "$APKSIGNER" sign --ks ~/.android/debug.keystore --ks-pass pass:android "$APK"
+          bash apple-watch-bridge/tool/build_magisk_module.sh "$APK" \
+            "$PWD/apple-watch-bridge/build/apple-watch-bridge-magisk.zip"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -48,6 +52,17 @@ jobs:
             --ks ~/.android/debug.keystore --ks-pass pass:android out/companion.apk
           cp apple-watch-bridge/build/apple-watch-bridge-magisk.zip out/
           git rev-parse HEAD > out/commit.txt
+
+      - name: Check that both apps use the same key
+        run: |
+          APKSIGNER="$ANDROID_HOME/build-tools/36.1.0/apksigner"
+          unzip -o out/apple-watch-bridge-magisk.zip '*.apk' -d /tmp/module
+          digest() { "$APKSIGNER" verify --print-certs "$1" | grep 'SHA-256' | awk '{print $NF}'; }
+          BRIDGE=$(digest "$(find /tmp/module -name '*.apk' | head -n 1)")
+          COMPANION=$(digest out/companion.apk)
+          echo "Bridge:    $BRIDGE"
+          echo "Companion: $COMPANION"
+          test -n "$BRIDGE" && test "$BRIDGE" = "$COMPANION"
 
       - uses: actions/upload-artifact@v4
         with:
